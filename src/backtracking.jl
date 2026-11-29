@@ -146,9 +146,15 @@ end
     a = (a₁ - a₂) * div
     b = (-α₁ * a₁ + α₂ * a₂) * div
 
-    sqrt_d = sqrt(max(b^2 - 3a * dϕ₀, T(0)))
+    iszero(a) && return dϕ₀ / 2b
+    d = b^2 - 3a * dϕ₀
+    sqrt_d = sqrt(max(d, T(0)))
     # For b > 0 the conjugate form avoids cancelling -b against sqrt_d when a is small.
-    return ifelse(iszero(a), dϕ₀ / 2b, ifelse(b > 0, -dϕ₀ / (b + sqrt_d), (-b + sqrt_d) / 3a))
+    # Clamping or overflow breaks equivalence with the direct expression.
+    if b > 0 && isfinite(d) && d > 0
+        return -dϕ₀ / (b + sqrt_d)
+    end
+    return (-b + sqrt_d) / 3a
 end
 
 function SciMLBase.reinit!(
