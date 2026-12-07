@@ -50,6 +50,39 @@ import ForwardDiff
         @test rosen(u .+ sol.step_size .* du, nothing) < rosen(u, nothing)
     end
 
+    @testset "BackTracking with a negative cubic discriminant: $T" for T in (Float32, Float64)
+        f(u, p) = 2 - u[1] + u[1]^2 - u[1]^3 / 2
+        grad!(g, u, p) = (g[1] = -1 + 2u[1] - 3u[1]^2 / 2; g)
+        u, du = T[0], T[1]
+        alg = BackTracking(initial_alpha = 1.25, ρ_hi = 0.9, c_1 = 0.55, maxiters = 3)
+        prob = OptimizationProblem(OptimizationFunction(f; grad = grad!), u)
+        sol = CommonSolve.solve!(CommonSolve.init(prob, alg, u), u, du)
+
+        @test sol.retcode == ReturnCode.Success
+        @test isfinite(sol.step_size)
+        @test sol.step_size ≈ T(2 / 3)
+        slope = only(grad!(similar(u), u, nothing))
+        @test f(u .+ sol.step_size .* du, nothing) ≤ f(u, nothing) + T(alg.c_1) * sol.step_size * slope
+    end
+
+    @testset "BackTracking with an overflowing cubic discriminant" begin
+        f(u, p) = 1024 * (
+            u[1]^2 + u[1]^3 / 10 - Float16(0.07) * u[1] -
+                2000 * u[1]^2 * (u[1] - Float16(0.1)) * (u[1] - 1) * (u[1] - Float16(0.05))
+        )
+        grad!(g, u, p) = ForwardDiff.gradient!(g, x -> f(x, p), u)
+        u, du = Float16[0], Float16[1]
+        alg = BackTracking()
+        prob = OptimizationProblem(OptimizationFunction(f; grad = grad!), u)
+        sol = CommonSolve.solve!(CommonSolve.init(prob, alg, u), u, du)
+
+        @test sol.retcode == ReturnCode.Success
+        @test isfinite(sol.step_size)
+        @test sol.step_size ≈ Float16(0.05)
+        slope = only(grad!(similar(u), u, nothing))
+        @test f(u .+ sol.step_size .* du, nothing) ≤ f(u, nothing) + Float16(alg.c_1) * sol.step_size * slope
+    end
+
     @testset "GoldenSection is derivative free from an OptimizationProblem" begin
         # No gradient supplied at all: a derivative-free search must not demand
         # a Jacobian/AD backend.
@@ -120,6 +153,7 @@ import ForwardDiff
         @test sol.retcode == ReturnCode.Success
         @test sol.ϕ === nothing
         @test sol.dϕ === nothing
+        @test typeof(sol) === LineSearchSolution{Float64, Nothing, Nothing}
     end
 
     # ------------------------------------------------ gradient arity handling
