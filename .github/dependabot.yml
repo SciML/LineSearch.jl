@@ -11,6 +11,7 @@ updates:
       - "/docs"
       - "/test"
       - "/test/enzyme"
+      - "/test/qa"
     schedule:
       interval: "daily"
     groups:
