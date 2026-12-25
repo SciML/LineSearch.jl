@@ -310,6 +310,31 @@ end
     end
 end
 
+@testset "`reinit!` with new `stats` counts into them" begin
+    using SciMLBase
+
+    oop(u, p) = u .^ 2 .- p
+    iip(fu, u, p) = (fu .= u .^ 2 .- p)
+    u, p = [-1.0, 1.0], [3.0]
+    fu = oop(u, p)
+    du = -fu ./ (2 .* u)
+
+    @testset "$(nameof(typeof(alg))), $f" for alg in (
+                LiFukushimaLineSearch(), RobustNonMonotoneLineSearch(),
+            ), f in (oop, iip)
+        prob = NonlinearProblem(f, u, p)
+        fresh, old, new = (SciMLBase.NLStats(0, 0, 0, 0, 0) for _ in 1:3)
+        solve!(init(prob, alg, fu, u; stats = fresh), u, du)
+        @test fresh.nf > 0
+
+        cache = init(prob, alg, fu, u; stats = old)
+        SciMLBase.reinit!(cache; stats = new)
+        solve!(cache, u, du)
+        @test new.nf == fresh.nf
+        @test old.nf == 0
+    end
+end
+
 @testset "BackTracking cubic step with a tiny cubic coefficient in Float32" begin
     # ϕ(α) = 1 - 1e-3 α + α² + 1e-6 α³ at α = 1 and 1/2; its minimizer is α ≈ 5e-4.
     α = LineSearch.compute_alpha_backtracking(Val(3), Float32, -1.0f-3, 1.0f0, 1.999001f0, 1.2495002f0, 1.0f0, 0.5f0)

@@ -128,3 +128,31 @@ using .RootFinding
         end
     end
 end
+
+@testset "`reinit!` with new `stats` counts into them" begin
+    using LineSearches, SciMLBase
+    using ADTypes, ForwardDiff
+
+    oop(u, p) = u .^ 2 .- p
+    iip(fu, u, p) = (fu .= u .^ 2 .- p)
+    u, p = [-1.0, 1.0], [3.0]
+    fu = oop(u, p)
+    du = -fu ./ (2 .* u)
+
+    @testset "$(nameof(typeof(method))), $f" for method in (
+                LineSearches.BackTracking(), StrongWolfe(), HagerZhang(),
+                MoreThuente(), Static(),
+            ), f in (oop, iip)
+        alg = LineSearchesJL(; method, autodiff = AutoForwardDiff())
+        prob = NonlinearProblem(f, u, p)
+        fresh, old, new = (SciMLBase.NLStats(0, 0, 0, 0, 0) for _ in 1:3)
+        solve!(init(prob, alg, fu, u; stats = fresh), u, du)
+        @test fresh.nf > 0
+
+        cache = init(prob, alg, fu, u; stats = old)
+        SciMLBase.reinit!(cache; stats = new)
+        solve!(cache, u, du)
+        @test new.nf == fresh.nf
+        @test old.nf == 0
+    end
+end

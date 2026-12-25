@@ -82,7 +82,7 @@ function CommonSolve.init(
 
     ϕ = @closure (
         f, p, u, du, α, u_cache,
-        fu_cache
+        fu_cache, stats
     ) -> begin
         @bb @. u_cache = u + α * du
         fu_cache = evaluate_f!!(f, fu_cache, u_cache, p)
@@ -92,7 +92,7 @@ function CommonSolve.init(
 
     dϕ = @closure (
         f, p, u, du, α, u_cache, fu_cache, jv_cache,
-        deriv_op
+        deriv_op, stats
     ) -> begin
         @bb @. u_cache = u + α * du
         fu_cache = evaluate_f!!(f, fu_cache, u_cache, p)
@@ -102,7 +102,7 @@ function CommonSolve.init(
 
     ϕdϕ = @closure (
         f, p, u, du, α, u_cache, fu_cache, jv_cache,
-        deriv_op
+        deriv_op, stats
     ) -> begin
         @bb @. u_cache = u + α * du
         fu_cache = evaluate_f!!(f, fu_cache, u_cache, p)
@@ -119,14 +119,16 @@ function CommonSolve.init(
 end
 
 function CommonSolve.solve!(cache::LineSearchesJLCache, u, du)
-    ϕ = @closure α -> cache.ϕ(cache.f, cache.p, u, du, α, cache.u_cache, cache.fu_cache)
+    ϕ = @closure α -> cache.ϕ(
+        cache.f, cache.p, u, du, α, cache.u_cache, cache.fu_cache, cache.stats
+    )
     dϕ = @closure α -> cache.dϕ(
         cache.f, cache.p, u, du, α, cache.u_cache, cache.fu_cache, cache.jv_cache,
-        cache.deriv_op
+        cache.deriv_op, cache.stats
     )
     ϕdϕ = @closure α -> cache.ϕdϕ(
         cache.f, cache.p, u, du, α, cache.u_cache, cache.fu_cache, cache.jv_cache,
-        cache.deriv_op
+        cache.deriv_op, cache.stats
     )
 
     ϕ₀, dϕ₀ = ϕdϕ(zero(eltype(u)))
