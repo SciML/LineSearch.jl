@@ -34,11 +34,17 @@ end
 
 # DF-SANE (La Cruz, Martínez, Raydan 2006) outer loop, as in NonlinearSolve's `DFSane`.
 # `unit_step = true` takes the spectral step with `α = 1` and no line search.
-function dfsane(f, u0, p, maxiters; unit_step = false, abstol = 1.0e-10)
+# `u_previous` is an iterate of an earlier problem the line search cache is reused from.
+function dfsane(f, u0, p, maxiters, u_previous = nothing; unit_step = false, abstol = 1.0e-10)
     prob = NonlinearProblem(f, u0, p)
     u = u0
     fu = f(u, p)
-    ls = init(prob, RobustNonMonotoneLineSearch(), fu, u)
+    if u_previous === nothing
+        ls = init(prob, RobustNonMonotoneLineSearch(), fu, u)
+    else
+        ls = init(prob, RobustNonMonotoneLineSearch(), f(u_previous, p), u_previous)
+        SciMLBase.reinit!(ls; p)
+    end
     σ = clamp_spectral(dot(u, u) / dot(u, fu), fu)
     nsteps = traced_if_compiling(0)
     done = traced_if_compiling(false)
@@ -86,6 +92,54 @@ end
         )
         @test Float64(α_jit) ≈ α_expected
         @test Bool(ok_jit) == ok_expected
+    end
+end
+
+@testset "compiled line search on a host-built cache, reinit! = $reused" for reused in (false, true)
+    u = [3.0, -2.0]
+    du = -cube(u, nothing)
+    alg = RobustNonMonotoneLineSearch(; η_strategy = (fn₁, n, u, fu) -> fn₁ / (n + 1)^2)
+    u_init = reused ? [300.0, -200.0] : u
+    cache = init(NonlinearProblem(cube, u_init), alg, cube(u_init, nothing), u_init)
+    reused && SciMLBase.reinit!(cache)
+    step_size(cache, u, du) = solve!(cache, u, du).step_size
+    @test Float64(@jit step_size(cache, Reactant.to_rarray(u), Reactant.to_rarray(du))) ≈ 0.1
+    @test step_size(cache, u, du) ≈ 0.1
+end
+
+@testset "compiled line search at a root" begin
+    root, du = Reactant.to_rarray([0.5, 2.0]), Reactant.to_rarray([0.0, 0.0])
+    ok(u, du) = solve!(
+        init(NonlinearProblem(linear, u, u), RobustNonMonotoneLineSearch(), u .- u, u), u, du
+    ).retcode == ReturnCode.Success
+    @test Bool(@jit ok(root, du))
+end
+
+@testset "compiled line search with a merit that underflows away from a root" begin
+    u = [1.0e-200, 1.0e-200]
+    @test line_search(linear, u, -u, 0.0)[1:2] == (1.0, true)
+    α_jit, ok_jit, _ = @jit line_search(linear, Reactant.to_rarray(u), Reactant.to_rarray(-u), 0.0)
+    @test Float64(α_jit) == 1.0
+    @test Bool(ok_jit)
+end
+
+@testset "compiled line search after a non-finite first direction" begin
+    function after_nonfinite(u, du, u_previous = nothing)
+        u_init = u_previous === nothing ? u : u_previous
+        cache = init(
+            NonlinearProblem(cube, u_init), RobustNonMonotoneLineSearch(), cube(u_init, nothing), u_init
+        )
+        u_previous === nothing || SciMLBase.reinit!(cache)
+        solve!(cache, u, du .* NaN)
+        LineSearch.callback_into_cache!(cache, cube(u, nothing))
+        return solve!(cache, u, du).step_size
+    end
+    u = [3.0, -2.0]
+    du = -cube(u, nothing)
+    @testset "reinit! = $(!isempty(previous))" for previous in ((), ([300.0, -200.0],))
+        args = (u, du, previous...)
+        @test after_nonfinite(args...) ≈ 0.1
+        @test Float64(@jit after_nonfinite(Reactant.to_rarray.(args)...)) ≈ 0.1
     end
 end
 
@@ -182,6 +236,16 @@ end
     @test Bool(done_jit)
     @test Int(steps_jit) == steps_host
     @test Array(u_jit) ≈ u_host
+
+    # a reused line search cache takes the steps of a fresh one
+    u_previous = [300.0, -200.0]
+    @test dfsane(cube, u0, nothing, maxiters, u_previous) == (u_host, steps_host, true)
+    u_re, steps_re, done_re = @jit dfsane(
+        cube, Reactant.to_rarray(u0), nothing, maxiters, Reactant.to_rarray(u_previous)
+    )
+    @test Bool(done_re)
+    @test Int(steps_re) == steps_host
+    @test Array(u_re) == Array(u_jit)
 
     # the unit spectral step has not converged within the same number of steps
     _, _, done_unit = dfsane(cube, u0, nothing, steps_host; unit_step = true)

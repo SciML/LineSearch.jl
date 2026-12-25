@@ -155,6 +155,112 @@ using .RootFinding
     end
 end
 
+@testset "RobustNonMonotoneLineSearch: reinit! discards the previous residuals" begin
+    using ForwardDiff, LinearAlgebra, SciMLBase, StaticArrays
+
+    # Spectral residual iteration; the history decides which steps are accepted.
+    function spectral_steps(ls_cache, prob)
+        (; f, p, u0) = prob
+        residual(u) = SciMLBase.isinplace(prob) ? (r = similar(u); f(r, u, p); r) : f(u, p)
+        u, fu, σ, alphas = u0, residual(u0), 1.0, Float64[]
+        while norm(fu) > 1.0e-10 && length(alphas) < 50
+            du = -σ .* fu
+            sol = solve!(ls_cache, u, du)
+            push!(alphas, sol.step_size)
+            u_new = u .+ sol.step_size .* du
+            fu_new = residual(u_new)
+            σ = dot(u_new .- u, u_new .- u) / dot(u_new .- u, fu_new .- fu)
+            u, fu = u_new, fu_new
+            LineSearch.callback_into_cache!(ls_cache, fu)
+        end
+        return alphas, u
+    end
+
+    cube(u, p) = u .^ 3 .- p
+    cube!(fu, u, p) = (fu .= u .^ 3 .- p; nothing)
+
+    @testset "$f, M = $M, n_exp = $n_exp" for f in (cube, cube!), M in (1, 10), n_exp in (1, 2)
+        # The default `η` is infinite on the first step; this one is finite.
+        alg = RobustNonMonotoneLineSearch(;
+            M, n_exp, η_strategy = (fn₁, n, u, fu) -> fn₁ / (n + 1)^2
+        )
+        start(prob) = init(prob, alg, prob.u0 .^ 3 .- prob.p, prob.u0)
+        prob_a = NonlinearProblem(f, [300.0, -200.0], 1.0e6)
+        prob_b = NonlinearProblem(f, [3.0, -2.0], 2.0)
+
+        fresh = spectral_steps(start(prob_b), prob_b)
+        @test any(!=(1), fresh[1])
+        @test last(fresh) ≈ fill(cbrt(2.0), 2)
+
+        cache = start(prob_a)
+        spectral_steps(cache, prob_a)
+        SciMLBase.reinit!(cache; p = prob_b.p)
+        @test spectral_steps(cache, prob_b) == fresh
+
+        # a failed search along a non-finite direction leaves no trace
+        SciMLBase.reinit!(cache; p = prob_b.p)
+        @test solve!(cache, prob_b.u0, [NaN, 1.0]).retcode == ReturnCode.Failure
+        @test spectral_steps(cache, prob_b) == fresh
+
+        # also when a step is recorded before the next search
+        SciMLBase.reinit!(cache; p = prob_b.p)
+        solve!(cache, prob_b.u0, [NaN, 1.0])
+        fresh_cache = start(prob_b)
+        for c in (cache, fresh_cache)
+            LineSearch.callback_into_cache!(c, prob_b.u0 .^ 3 .- prob_b.p)
+        end
+        @test spectral_steps(cache, prob_b) == spectral_steps(fresh_cache, prob_b)
+    end
+
+    @testset "at a root, reinit! = $reused" for reused in (false, true)
+        u_init = reused ? [3.0, -2.0] : [1.0, 1.0]
+        prob = NonlinearProblem(cube, u_init, 1.0)
+        cache = init(prob, RobustNonMonotoneLineSearch(), cube(u_init, 1.0), u_init)
+        reused && SciMLBase.reinit!(cache)
+        @test solve!(cache, [1.0, 1.0], [0.0, 0.0]).retcode == ReturnCode.Success
+    end
+
+    @testset "merit underflows away from a root, nsteps = $nsteps" for nsteps in (0, 1)
+        small(u, p) = 1.0f-24 .* (u .- p)
+        u, p = Float32[3, 2], 1.0f0
+        cache = init(NonlinearProblem(small, u, p), RobustNonMonotoneLineSearch(), small(u, p), u)
+        nsteps == 1 && LineSearch.callback_into_cache!(cache, small(u, p))
+        sol = solve!(cache, u, p .- u)
+        @test sol.step_size == 1
+        @test sol.retcode == ReturnCode.Success
+    end
+
+    @testset "without callback_into_cache! the merit from init stays the reference" begin
+        alg = RobustNonMonotoneLineSearch(; η_strategy = (fn₁, n, u, fu) -> fn₁ / (n + 1)^2)
+        cache = init(NonlinearProblem((u, p) -> u, [4.0]), alg, [4.0], [4.0])
+        @test solve!(cache, [1.0], [1.0]).step_size == 1
+    end
+
+    @testset "Dual u on a Float64 cache, $(typeof(u)), reinit! = $reused" for
+        u in (3.0, SA[3.0, -2.0]), reused in (false, true)
+
+        alg = RobustNonMonotoneLineSearch(; η_strategy = (fn₁, n, u, fu) -> fn₁ / (n + 1)^2)
+        start(u) = init(NonlinearProblem(cube, u, 2.0), alg, cube(u, 2.0), u)
+        α = solve!(start(u), u, -cube(u, 2.0)).step_size
+        @test α < 1
+        cache = start(reused ? 100 * u : u)
+        reused && SciMLBase.reinit!(cache)
+        u_dual = ForwardDiff.Dual.(u, 1.0)
+        @test ForwardDiff.value(solve!(cache, u_dual, -cube(u_dual, 2.0)).step_size) ≈ α
+        # the dual search leaves the cache usable for a plain one
+        @test solve!(cache, u, -cube(u, 2.0)).step_size == α
+    end
+
+    @testset "non-finite first direction, then a recorded step" begin
+        u = [3.0, -2.0]
+        fu = cube(u, 2.0)
+        cache = init(NonlinearProblem(cube, u, 2.0), RobustNonMonotoneLineSearch(), fu, u)
+        @test solve!(cache, u, [NaN, 1.0]).retcode == ReturnCode.Failure
+        LineSearch.callback_into_cache!(cache, fu)
+        @test solve!(cache, u, -fu).step_size ≈ 0.1
+    end
+end
+
 @testset "Native Strong Wolfe edge cases" begin
     quadratic_eval(α) = (0.5 * (α - 1.0)^2, α - 1.0)
 
