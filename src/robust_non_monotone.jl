@@ -68,13 +68,14 @@ end
     internalnorm
     maxiters::Int
     history
+    fn₁
+    seeded
     γ
     σ₁
     M::Int
     τ_min
     τ_max
     nsteps
-    η_strategy
     n_exp::Int
     stats <: Union{SciMLBase.NLStats, Nothing}
     alg <: RobustNonMonotoneLineSearch
@@ -104,12 +105,11 @@ function CommonSolve.init(
     end
 
     fn₁ = merit_norm(fu)^alg.n_exp
-    η_strategy = @closure (n, xₙ, fₙ) -> alg.η_strategy(fn₁, n, xₙ, fₙ)
 
     return RobustNonMonotoneLineSearchCache(
         prob.f, prob.p, ϕ, u_cache, fu_cache, T(1), alg.maxiters, fill(fn₁, alg.M),
-        T(alg.gamma), T(alg.sigma_1), alg.M, T(alg.tau_min), T(alg.tau_max),
-        maybe_traced(0), η_strategy, alg.n_exp, stats, alg
+        fn₁, maybe_traced(true), T(alg.gamma), T(alg.sigma_1), alg.M, T(alg.tau_min),
+        T(alg.tau_max), maybe_traced(0), alg.n_exp, stats, alg
     )
 end
 
@@ -119,9 +119,14 @@ function CommonSolve.solve!(cache::RobustNonMonotoneLineSearchCache, u, du)
     ϕ = @closure α -> cache.ϕ(cache.f, cache.p, u, du, α, cache.u_cache, cache.fu_cache)
 
     f_norm_old = ϕ(zero(T))
+    if !cache.seeded
+        cache.fn₁ = f_norm_old
+        fill!(cache.history, f_norm_old)
+        cache.seeded = true
+    end
 
     α₊, α₋ = T(cache.σ₁), T(cache.σ₁)
-    η = cache.η_strategy(cache.nsteps, u, f_norm_old)
+    η = cache.alg.η_strategy(cache.fn₁, cache.nsteps, u, f_norm_old)
     f_bar = maximum(cache.history)
 
     for _ in 1:(cache.maxiters)
@@ -176,6 +181,9 @@ function SciMLBase.reinit!(
     cache.τ_min = oftype(cache.τ_min, cache.alg.tau_min)
     cache.τ_max = oftype(cache.τ_max, cache.alg.tau_max)
     cache.nsteps = maybe_traced(0)
+    # The residual at the new iterate is not known here, so the next `solve!` seeds the
+    # history from the merit it evaluates at `u`.
+    cache.seeded = maybe_traced(false)
     # NOTE: Don't zero out the stats here, since we don't own it
     return cache
 end
@@ -186,7 +194,10 @@ function solve_traced(cache::RobustNonMonotoneLineSearchCache, u, du, T)
     (; f, p, n_exp, γ, τ_min, τ_max, maxiters) = cache
     fu_buf = cache.fu_cache
     f_norm_old = traced_merit(f, p, u, du, zero(T), fu_buf, n_exp)
-    η = cache.η_strategy(cache.nsteps, u, f_norm_old)
+    cache.fn₁ = ifelse(cache.seeded, cache.fn₁, f_norm_old)
+    cache.history = ifelse.(cache.seeded, cache.history, f_norm_old)
+    cache.seeded = cache.seeded | true
+    η = cache.alg.η_strategy(cache.fn₁, cache.nsteps, u, f_norm_old)
     f_bar = maximum(cache.history)
 
     σ₁ = T(cache.σ₁)

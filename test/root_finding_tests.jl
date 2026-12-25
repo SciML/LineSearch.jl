@@ -155,6 +155,50 @@ using .RootFinding
     end
 end
 
+@testset "RobustNonMonotoneLineSearch: reinit! discards the previous residuals" begin
+    using SciMLBase, LinearAlgebra
+
+    # Spectral residual iteration; the history decides which steps are accepted.
+    function spectral_steps(ls_cache, prob)
+        (; f, p, u0) = prob
+        residual(u) = SciMLBase.isinplace(prob) ? (r = similar(u); f(r, u, p); r) : f(u, p)
+        u, fu, σ, alphas = u0, residual(u0), 1.0, Float64[]
+        while norm(fu) > 1.0e-10 && length(alphas) < 50
+            du = -σ .* fu
+            sol = solve!(ls_cache, u, du)
+            push!(alphas, sol.step_size)
+            u_new = u .+ sol.step_size .* du
+            fu_new = residual(u_new)
+            σ = dot(u_new .- u, u_new .- u) / dot(u_new .- u, fu_new .- fu)
+            u, fu = u_new, fu_new
+            LineSearch.callback_into_cache!(ls_cache, fu)
+        end
+        return alphas, u
+    end
+
+    cube(u, p) = u .^ 3 .- p
+    cube!(fu, u, p) = (fu .= u .^ 3 .- p; nothing)
+
+    @testset "$f, M = $M, n_exp = $n_exp" for f in (cube, cube!), M in (1, 10), n_exp in (1, 2)
+        # The default `η` is infinite on the first step; this one is finite.
+        alg = RobustNonMonotoneLineSearch(;
+            M, n_exp, η_strategy = (fn₁, n, u, fu) -> fn₁ / (n + 1)^2
+        )
+        start(prob) = init(prob, alg, prob.u0 .^ 3 .- prob.p, prob.u0)
+        prob_a = NonlinearProblem(f, [300.0, -200.0], 1.0e6)
+        prob_b = NonlinearProblem(f, [3.0, -2.0], 2.0)
+
+        fresh = spectral_steps(start(prob_b), prob_b)
+        @test any(!=(1), fresh[1])
+        @test last(fresh) ≈ fill(cbrt(2.0), 2)
+
+        cache = start(prob_a)
+        spectral_steps(cache, prob_a)
+        SciMLBase.reinit!(cache; p = prob_b.p)
+        @test spectral_steps(cache, prob_b) == fresh
+    end
+end
+
 @testset "Native Strong Wolfe edge cases" begin
     quadratic_eval(α) = (0.5 * (α - 1.0)^2, α - 1.0)
 

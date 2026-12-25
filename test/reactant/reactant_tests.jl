@@ -34,11 +34,17 @@ end
 
 # DF-SANE (La Cruz, Martínez, Raydan 2006) outer loop, as in NonlinearSolve's `DFSane`.
 # `unit_step = true` takes the spectral step with `α = 1` and no line search.
-function dfsane(f, u0, p, maxiters; unit_step = false, abstol = 1.0e-10)
+# `u_previous` is an iterate of an earlier problem the line search cache is reused from.
+function dfsane(f, u0, p, maxiters, u_previous = nothing; unit_step = false, abstol = 1.0e-10)
     prob = NonlinearProblem(f, u0, p)
     u = u0
     fu = f(u, p)
-    ls = init(prob, RobustNonMonotoneLineSearch(), fu, u)
+    if u_previous === nothing
+        ls = init(prob, RobustNonMonotoneLineSearch(), fu, u)
+    else
+        ls = init(prob, RobustNonMonotoneLineSearch(), f(u_previous, p), u_previous)
+        SciMLBase.reinit!(ls; p)
+    end
     σ = clamp_spectral(dot(u, u) / dot(u, fu), fu)
     nsteps = traced_if_compiling(0)
     done = traced_if_compiling(false)
@@ -182,6 +188,16 @@ end
     @test Bool(done_jit)
     @test Int(steps_jit) == steps_host
     @test Array(u_jit) ≈ u_host
+
+    # a reused line search cache takes the steps of a fresh one
+    u_previous = [300.0, -200.0]
+    @test dfsane(cube, u0, nothing, maxiters, u_previous) == (u_host, steps_host, true)
+    u_re, steps_re, done_re = @jit dfsane(
+        cube, Reactant.to_rarray(u0), nothing, maxiters, Reactant.to_rarray(u_previous)
+    )
+    @test Bool(done_re)
+    @test Int(steps_re) == steps_host
+    @test Array(u_re) == Array(u_jit)
 
     # the unit spectral step has not converged within the same number of steps
     _, _, done_unit = dfsane(cube, u0, nothing, steps_host; unit_step = true)
