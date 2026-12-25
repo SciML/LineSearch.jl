@@ -146,7 +146,7 @@ end
     a = (a₁ - a₂) * div
     b = (-α₁ * a₁ + α₂ * a₂) * div
 
-    iszero(a) && return dϕ₀ / 2b
+    iszero(a) && return -dϕ₀ / 2b
     d = b^2 - 3a * dϕ₀
     sqrt_d = sqrt(max(d, T(0)))
     # For b > 0 the conjugate form avoids cancelling -b against sqrt_d when a is small.
