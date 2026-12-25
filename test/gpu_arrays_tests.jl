@@ -50,23 +50,16 @@ using ADTypes: AutoForwardDiff
         "NoLineSearch" => NoLineSearch(),
     )
 
-    # On Julia ≥ 1.11 the residual/objective Vector path is exactly zero after
-    # warm-up. Before 1.11, escape analysis leaves a small constant from the
-    # immutable bracket/parameter structs (HZPoint, etc.) — larger on residual
-    # searches than on the objective path — so we only require that it is
-    # bounded and not growing. Observed LTS residual peaks were ~592 bytes.
+    # Before Julia 1.11 each directional derivative of an in-place residual allocates
+    # a small constant, so those searches are only required to be bounded and not growing.
     lts_alloc_bound = 1024
 
-    function assert_steady_allocs(cache, u, du; max_bytes = 0, kwargs...)
+    function assert_steady_allocs(cache, u, du; lts_max_bytes = 0, kwargs...)
         CommonSolve.solve!(cache, u, du; kwargs...)   # warm-up / compile
         a1 = @allocated CommonSolve.solve!(cache, u, du; kwargs...)
         a2 = @allocated CommonSolve.solve!(cache, u, du; kwargs...)
         @test a1 == a2
-        if VERSION ≥ v"1.11"
-            @test a2 ≤ max_bytes
-        else
-            @test a2 ≤ max(max_bytes, lts_alloc_bound)
-        end
+        @test a2 ≤ (VERSION ≥ v"1.11" ? 0 : lts_max_bytes)
         return a2
     end
 
@@ -82,7 +75,9 @@ using ADTypes: AutoForwardDiff
         sol = CommonSolve.solve!(cache, uh, du)
         @test sol.retcode == ReturnCode.Success
         @test sol.step_size > 0
-        assert_steady_allocs(cache, uh, du)
+        # Julia 1.10 gives 0 to 64 bytes here, depending on the machine; `HZPoint`s
+        # that are not inferred cost 192.
+        assert_steady_allocs(cache, uh, du; lts_max_bytes = 128)
     end
 
     @testset "objective GoldenSection is non-allocating" begin
@@ -107,7 +102,7 @@ using ADTypes: AutoForwardDiff
         @test sol.retcode == ReturnCode.Success || alg isa NoLineSearch
         # Derivative-free searches never touch jv_cache; the rest must stay at 0
         # once the JVP writes into the preallocated buffer.
-        assert_steady_allocs(cache, u, du)
+        assert_steady_allocs(cache, u, du; lts_max_bytes = lts_alloc_bound)
     end
 
     # ----------------------------------------------- residual merit + VJP
@@ -126,7 +121,7 @@ using ADTypes: AutoForwardDiff
         @test sol.retcode == ReturnCode.Success
         @test cache.merit_eval.jv_cache !== nothing
         @test length(cache.merit_eval.jv_cache) == length(u)
-        assert_steady_allocs(cache, u, du)
+        assert_steady_allocs(cache, u, du; lts_max_bytes = lts_alloc_bound)
     end
 
     # ------------------------------------- ϕ0/dϕ0 kwargs avoid re-eval at 0
@@ -141,7 +136,7 @@ using ADTypes: AutoForwardDiff
         cache = CommonSolve.init(prob, alg, fu, u)
         ϕ0 = sum(abs2, fu) / 2
         dϕ0 = dot(fu, (@. 2 * u * du))
-        assert_steady_allocs(cache, u, du; ϕ0, dϕ0)
+        assert_steady_allocs(cache, u, du; lts_max_bytes = lts_alloc_bound, ϕ0, dϕ0)
     end
 
     # ---------------------------------------------------- StaticArrays path
