@@ -124,17 +124,23 @@ end
 end
 
 @testset "compiled line search after a non-finite first direction" begin
-    function after_nonfinite(u, du)
-        fu = cube(u, nothing)
-        cache = init(NonlinearProblem(cube, u), RobustNonMonotoneLineSearch(), fu, u)
+    function after_nonfinite(u, du, u_previous = nothing)
+        u_init = u_previous === nothing ? u : u_previous
+        cache = init(
+            NonlinearProblem(cube, u_init), RobustNonMonotoneLineSearch(), cube(u_init, nothing), u_init
+        )
+        u_previous === nothing || SciMLBase.reinit!(cache)
         solve!(cache, u, du .* NaN)
-        LineSearch.callback_into_cache!(cache, fu)
+        LineSearch.callback_into_cache!(cache, cube(u, nothing))
         return solve!(cache, u, du).step_size
     end
     u = [3.0, -2.0]
     du = -cube(u, nothing)
-    @test after_nonfinite(u, du) ≈ 0.1
-    @test Float64(@jit after_nonfinite(Reactant.to_rarray(u), Reactant.to_rarray(du))) ≈ 0.1
+    @testset "reinit! = $(!isempty(previous))" for previous in ((), ([300.0, -200.0],))
+        args = (u, du, previous...)
+        @test after_nonfinite(args...) ≈ 0.1
+        @test Float64(@jit after_nonfinite(Reactant.to_rarray.(args)...)) ≈ 0.1
+    end
 end
 
 @testset "compiled line search with NaN trial merits" begin

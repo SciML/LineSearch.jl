@@ -201,6 +201,15 @@ end
         SciMLBase.reinit!(cache; p = prob_b.p)
         @test solve!(cache, prob_b.u0, [NaN, 1.0]).retcode == ReturnCode.Failure
         @test spectral_steps(cache, prob_b) == fresh
+
+        # also when a step is recorded before the next search
+        SciMLBase.reinit!(cache; p = prob_b.p)
+        solve!(cache, prob_b.u0, [NaN, 1.0])
+        fresh_cache = start(prob_b)
+        for c in (cache, fresh_cache)
+            LineSearch.callback_into_cache!(c, prob_b.u0 .^ 3 .- prob_b.p)
+        end
+        @test spectral_steps(cache, prob_b) == spectral_steps(fresh_cache, prob_b)
     end
 
     @testset "at a root, reinit! = $reused" for reused in (false, true)
@@ -219,6 +228,18 @@ end
         sol = solve!(cache, u, p .- u)
         @test sol.step_size == 1
         @test sol.retcode == ReturnCode.Success
+    end
+
+    @testset "without callback_into_cache! the merit from init stays the reference" begin
+        alg = RobustNonMonotoneLineSearch(; η_strategy = (fn₁, n, u, fu) -> fn₁ / (n + 1)^2)
+        cache = init(NonlinearProblem((u, p) -> u, [4.0]), alg, [4.0], [4.0])
+        @test solve!(cache, [1.0], [1.0]).step_size == 1
+    end
+
+    @testset "Dual u on a Float64 cache" begin
+        cache = init(NonlinearProblem(cube, 3.0, 2.0), RobustNonMonotoneLineSearch(), 25.0, 3.0)
+        u = ForwardDiff.Dual(3.0, 1.0)
+        @test solve!(cache, u, -cube(u, 2.0) / 27).retcode == ReturnCode.Success
     end
 
     @testset "non-finite first direction, then a recorded step" begin

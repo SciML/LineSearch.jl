@@ -120,13 +120,11 @@ function CommonSolve.solve!(cache::RobustNonMonotoneLineSearchCache, u, du)
     )
 
     f_norm_old = ϕ(zero(T))
-    if iszero(cache.nsteps) && isfinite(f_norm_old)
-        cache.fn₁ = f_norm_old
-        fill!(cache.history, f_norm_old)
-    end
+    seed_history!(cache, f_norm_old)
 
     α₊, α₋ = T(cache.σ₁), T(cache.σ₁)
-    η = first_η(cache.alg.η_strategy(cache.fn₁, cache.nsteps, u, f_norm_old), f_norm_old)
+    fn₁ = isnan(cache.fn₁) ? f_norm_old : cache.fn₁ # unseeded: the merit is not finite
+    η = first_η(cache.alg.η_strategy(fn₁, cache.nsteps, u, f_norm_old), f_norm_old)
     f_bar = maximum(cache.history)
 
     for _ in 1:(cache.maxiters)
@@ -156,17 +154,27 @@ function CommonSolve.solve!(cache::RobustNonMonotoneLineSearchCache, u, du)
     return LineSearchSolution(T(cache.σ₁), ReturnCode.Failure)
 end
 
+function seed_history!(cache::RobustNonMonotoneLineSearchCache, f_norm)
+    isnan(cache.fn₁) && isfinite(f_norm) || return
+    cache.fn₁ = f_norm
+    fill!(cache.history, f_norm)
+    return
+end
+
 function callback_into_cache!(cache::RobustNonMonotoneLineSearchCache, fu)
     if ReactantCore.within_compile()
         # `mod(n - 1, M) + 1 == mod1(n, M)` without branching on the traced `n`
         slot = mod(cache.nsteps - 1, cache.M) + 1
-        cache.history = ifelse.(
-            (1:(cache.M)) .== slot, scaled_norm(fu)^cache.n_exp, cache.history
-        )
+        f_norm = scaled_norm(fu)^cache.n_exp
+        seed = isnan(cache.fn₁) & isfinite(f_norm)
+        cache.nsteps isa Int || (cache.fn₁ = ifelse(seed, f_norm, cache.fn₁))
+        cache.history = ifelse.(((1:(cache.M)) .== slot) .| seed, f_norm, cache.history)
         cache.nsteps += 1
         return
     end
-    cache.history[mod1(cache.nsteps, cache.M)] = norm(fu)^cache.n_exp
+    f_norm = norm(fu)^cache.n_exp
+    seed_history!(cache, f_norm)
+    cache.history[mod1(cache.nsteps, cache.M)] = f_norm
     cache.nsteps += 1
     return
 end
@@ -180,7 +188,7 @@ function SciMLBase.reinit!(
     cache.M = oftype(cache.M, cache.alg.M)
     cache.τ_min = oftype(cache.τ_min, cache.alg.tau_min)
     cache.τ_max = oftype(cache.τ_max, cache.alg.tau_max)
-    # With no recorded step, `solve!` seeds the history from the merit at its `u`.
+    cache.fn₁ = oftype(cache.fn₁, NaN) # the next merit seeds it and the history
     cache.nsteps = maybe_traced(0)
     # NOTE: Don't zero out the stats here, since we don't own it
     return cache
@@ -192,12 +200,13 @@ function solve_traced(cache::RobustNonMonotoneLineSearchCache, u, du, T)
     (; f, p, n_exp, γ, τ_min, τ_max, maxiters) = cache
     fu_buf = cache.fu_cache
     f_norm_old = traced_merit(f, p, u, du, zero(T), fu_buf, n_exp)
-    unseeded = iszero(cache.nsteps) & isfinite(f_norm_old)
+    unseeded = isnan(cache.fn₁)
     fn₁ = ifelse(unseeded, f_norm_old, cache.fn₁)
     f_bar = ifelse(unseeded, f_norm_old, maximum(cache.history))
     if !(cache.nsteps isa Int) # the fields of a host-built cache cannot hold traced values
-        cache.fn₁ = fn₁
-        cache.history = ifelse.(unseeded, f_norm_old, cache.history)
+        seed = unseeded & isfinite(f_norm_old)
+        cache.fn₁ = ifelse(seed, f_norm_old, cache.fn₁)
+        cache.history = ifelse.(seed, f_norm_old, cache.history)
     end
     η = first_η(cache.alg.η_strategy(fn₁, cache.nsteps, u, f_norm_old), f_norm_old)
 
