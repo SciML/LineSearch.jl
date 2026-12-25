@@ -247,12 +247,13 @@ function CommonSolve.solve!(
     )
     T = promote_type(eltype(du), eltype(u))
     ev = cache.merit_eval
+    # `oftype(α, _)` rather than `T(_)`: Julia 1.10 cannot infer through a captured type.
     ϕdϕ = @closure α -> begin
         ϕ, dϕ = merit_ϕdϕ(ev, u, du, α)
         # A non-finite value carries no usable slope; report it as "overshot"
         # so bracketing contracts rather than propagating a NaN.
-        isfinite(ϕ) || return HZPoint(T(α), T(Inf), T(Inf))
-        return HZPoint(T(α), T(ϕ), T(dϕ))
+        isfinite(ϕ) || return HZPoint(α, oftype(α, Inf), oftype(α, Inf))
+        return HZPoint(α, oftype(α, ϕ), oftype(α, dϕ))
     end
 
     invalidate!(ev)
