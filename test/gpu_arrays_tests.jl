@@ -75,7 +75,9 @@ using ADTypes: AutoForwardDiff
         sol = CommonSolve.solve!(cache, uh, du)
         @test sol.retcode == ReturnCode.Success
         @test sol.step_size > 0
-        assert_steady_allocs(cache, uh, du)
+        # Julia 1.10 gives 0 to 64 bytes here, depending on the machine; `HZPoint`s
+        # that are not inferred cost 192.
+        assert_steady_allocs(cache, uh, du; lts_max_bytes = 128)
     end
 
     @testset "objective GoldenSection is non-allocating" begin
