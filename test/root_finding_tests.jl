@@ -196,6 +196,19 @@ end
         spectral_steps(cache, prob_a)
         SciMLBase.reinit!(cache; p = prob_b.p)
         @test spectral_steps(cache, prob_b) == fresh
+
+        # a failed search along a non-finite direction leaves no trace
+        SciMLBase.reinit!(cache; p = prob_b.p)
+        @test solve!(cache, prob_b.u0, [NaN, 1.0]).retcode == ReturnCode.Failure
+        @test spectral_steps(cache, prob_b) == fresh
+    end
+
+    @testset "at a root, reinit! = $reused" for reused in (false, true)
+        u_init = reused ? [3.0, -2.0] : [1.0, 1.0]
+        prob = NonlinearProblem(cube, u_init, 1.0)
+        cache = init(prob, RobustNonMonotoneLineSearch(), cube(u_init, 1.0), u_init)
+        reused && SciMLBase.reinit!(cache)
+        @test solve!(cache, [1.0, 1.0], [0.0, 0.0]).retcode == ReturnCode.Success
     end
 end
 

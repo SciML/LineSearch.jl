@@ -95,6 +95,26 @@ end
     end
 end
 
+@testset "compiled line search on a host-built cache, reinit! = $reused" for reused in (false, true)
+    u = [3.0, -2.0]
+    du = -cube(u, nothing)
+    alg = RobustNonMonotoneLineSearch(; η_strategy = (fn₁, n, u, fu) -> fn₁ / (n + 1)^2)
+    u_init = reused ? [300.0, -200.0] : u
+    cache = init(NonlinearProblem(cube, u_init), alg, cube(u_init, nothing), u_init)
+    reused && SciMLBase.reinit!(cache)
+    step_size(cache, u, du) = solve!(cache, u, du).step_size
+    @test Float64(@jit step_size(cache, Reactant.to_rarray(u), Reactant.to_rarray(du))) ≈ 0.1
+    @test step_size(cache, u, du) ≈ 0.1
+end
+
+@testset "compiled line search at a root" begin
+    root, du = Reactant.to_rarray([0.5, 2.0]), Reactant.to_rarray([0.0, 0.0])
+    ok(u, du) = solve!(
+        init(NonlinearProblem(linear, u, u), RobustNonMonotoneLineSearch(), u .- u, u), u, du
+    ).retcode == ReturnCode.Success
+    @test Bool(@jit ok(root, du))
+end
+
 @testset "compiled line search with NaN trial merits" begin
     nan_residual(u, p) = ifelse.(u .< 0, NaN, u .^ 2 .- 1)
     u, du = [0.5, 0.2], [-10.0, 3.0]
