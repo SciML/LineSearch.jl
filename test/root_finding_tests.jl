@@ -156,7 +156,7 @@ using .RootFinding
 end
 
 @testset "RobustNonMonotoneLineSearch: reinit! discards the previous residuals" begin
-    using SciMLBase, LinearAlgebra
+    using ForwardDiff, LinearAlgebra, SciMLBase, StaticArrays
 
     # Spectral residual iteration; the history decides which steps are accepted.
     function spectral_steps(ls_cache, prob)
@@ -236,10 +236,19 @@ end
         @test solve!(cache, [1.0], [1.0]).step_size == 1
     end
 
-    @testset "Dual u on a Float64 cache" begin
-        cache = init(NonlinearProblem(cube, 3.0, 2.0), RobustNonMonotoneLineSearch(), 25.0, 3.0)
-        u = ForwardDiff.Dual(3.0, 1.0)
-        @test solve!(cache, u, -cube(u, 2.0) / 27).retcode == ReturnCode.Success
+    @testset "Dual u on a Float64 cache, $(typeof(u)), reinit! = $reused" for
+        u in (3.0, SA[3.0, -2.0]), reused in (false, true)
+
+        alg = RobustNonMonotoneLineSearch(; η_strategy = (fn₁, n, u, fu) -> fn₁ / (n + 1)^2)
+        start(u) = init(NonlinearProblem(cube, u, 2.0), alg, cube(u, 2.0), u)
+        α = solve!(start(u), u, -cube(u, 2.0)).step_size
+        @test α < 1
+        cache = start(reused ? 100 * u : u)
+        reused && SciMLBase.reinit!(cache)
+        u_dual = ForwardDiff.Dual.(u, 1.0)
+        @test ForwardDiff.value(solve!(cache, u_dual, -cube(u_dual, 2.0)).step_size) ≈ α
+        # the dual search leaves the cache usable for a plain one
+        @test solve!(cache, u, -cube(u, 2.0)).step_size == α
     end
 
     @testset "non-finite first direction, then a recorded step" begin

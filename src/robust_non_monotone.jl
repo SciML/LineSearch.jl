@@ -123,9 +123,10 @@ function CommonSolve.solve!(cache::RobustNonMonotoneLineSearchCache, u, du)
     seed_history!(cache, f_norm_old)
 
     α₊, α₋ = T(cache.σ₁), T(cache.σ₁)
-    fn₁ = isnan(cache.fn₁) ? f_norm_old : cache.fn₁ # unseeded: the merit is not finite
+    unseeded = isnan(cache.fn₁) # the cache could not store the merit
+    fn₁ = unseeded ? f_norm_old : cache.fn₁
     η = first_η(cache.alg.η_strategy(fn₁, cache.nsteps, u, f_norm_old), f_norm_old)
-    f_bar = maximum(cache.history)
+    f_bar = unseeded ? f_norm_old : maximum(cache.history)
 
     for _ in 1:(cache.maxiters)
         f_norm = ϕ(α₊)
@@ -156,6 +157,8 @@ end
 
 function seed_history!(cache::RobustNonMonotoneLineSearchCache, f_norm)
     isnan(cache.fn₁) && isfinite(f_norm) || return
+    # a `Dual` merit does not fit in a `Float64` cache
+    f_norm isa Union{AbstractFloat, typeof(cache.fn₁)} || return
     cache.fn₁ = f_norm
     fill!(cache.history, f_norm)
     return
