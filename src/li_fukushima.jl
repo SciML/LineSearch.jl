@@ -95,7 +95,7 @@ function generic_lifukushima_init(
 
     ϕ = @closure (
         f, p, u, du, α, u_cache,
-        fu_cache,
+        fu_cache, stats,
     ) -> begin
         @bb @. u_cache = u + α * du
         fu_cache = evaluate_f!!(f, fu_cache, u_cache, p)
@@ -112,7 +112,9 @@ end
 
 function CommonSolve.solve!(cache::LiFukushimaLineSearchCache, u, du)
     T = promote_type(eltype(du), eltype(u))
-    ϕ = @closure α -> cache.ϕ(cache.f, cache.p, u, du, α, cache.u_cache, cache.fu_cache)
+    ϕ = @closure α -> cache.ϕ(
+        cache.f, cache.p, u, du, α, cache.u_cache, cache.fu_cache, cache.stats
+    )
 
     fx_norm = ϕ(zero(T))
 
