@@ -120,15 +120,13 @@ function CommonSolve.solve!(cache::RobustNonMonotoneLineSearchCache, u, du)
     )
 
     f_norm_old = ϕ(zero(T))
-    if iszero(cache.nsteps)
+    if iszero(cache.nsteps) && isfinite(f_norm_old)
         cache.fn₁ = f_norm_old
         fill!(cache.history, f_norm_old)
     end
-    # `u` is a root: no step improves on it, and the default `η` can be `0 / 0`
-    iszero(f_norm_old) && return LineSearchSolution(zero(T), ReturnCode.Success)
 
     α₊, α₋ = T(cache.σ₁), T(cache.σ₁)
-    η = cache.alg.η_strategy(cache.fn₁, cache.nsteps, u, f_norm_old)
+    η = first_η(cache.alg.η_strategy(cache.fn₁, cache.nsteps, u, f_norm_old), f_norm_old)
     f_bar = maximum(cache.history)
 
     for _ in 1:(cache.maxiters)
@@ -194,22 +192,22 @@ function solve_traced(cache::RobustNonMonotoneLineSearchCache, u, du, T)
     (; f, p, n_exp, γ, τ_min, τ_max, maxiters) = cache
     fu_buf = cache.fu_cache
     f_norm_old = traced_merit(f, p, u, du, zero(T), fu_buf, n_exp)
-    unseeded = iszero(cache.nsteps)
+    unseeded = iszero(cache.nsteps) & isfinite(f_norm_old)
     fn₁ = ifelse(unseeded, f_norm_old, cache.fn₁)
     f_bar = ifelse(unseeded, f_norm_old, maximum(cache.history))
-    if !(unseeded isa Bool) # the fields of a host-built cache cannot hold traced values
+    if !(cache.nsteps isa Int) # the fields of a host-built cache cannot hold traced values
         cache.fn₁ = fn₁
         cache.history = ifelse.(unseeded, f_norm_old, cache.history)
     end
-    η = cache.alg.η_strategy(fn₁, cache.nsteps, u, f_norm_old)
+    η = first_η(cache.alg.η_strategy(fn₁, cache.nsteps, u, f_norm_old), f_norm_old)
 
     σ₁ = T(cache.σ₁)
     # `σ₁` is the traced scalar stored in the cache, and `@trace` writes its results back
     # into the objects it carries, so the carried step lengths must be fresh values.
     α₊ = σ₁ + zero(σ₁)
     α₋ = σ₁ + zero(σ₁)
-    step = zero(σ₁)
-    accepted = ReactantCore.promote_to_traced(iszero(f_norm_old))
+    step = -α₋
+    accepted = ReactantCore.promote_to_traced(false)
     iter = ReactantCore.promote_to_traced(0)
 
     ReactantCore.@trace track_numbers = false while (iter < maxiters) & !accepted
@@ -234,6 +232,9 @@ function solve_traced(cache::RobustNonMonotoneLineSearchCache, u, du, T)
         ifelse(accepted, ReturnCode.Success, ReturnCode.Failure)
     )
 end
+
+# The default `η` is infinite in the first search, but `0 / 0` when the merit there is zero.
+first_η(η, f_norm_old) = ifelse(iszero(f_norm_old) & isnan(η), oftype(f_norm_old, Inf), η)
 
 function traced_merit(f, p, u, du, α, fu_buf, n_exp)
     # A fresh buffer per evaluation; out-of-place (and scalar) residuals need none.

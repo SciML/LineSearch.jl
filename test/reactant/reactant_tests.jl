@@ -115,6 +115,28 @@ end
     @test Bool(@jit ok(root, du))
 end
 
+@testset "compiled line search with a merit that underflows away from a root" begin
+    u = [1.0e-200, 1.0e-200]
+    @test line_search(linear, u, -u, 0.0)[1:2] == (1.0, true)
+    α_jit, ok_jit, _ = @jit line_search(linear, Reactant.to_rarray(u), Reactant.to_rarray(-u), 0.0)
+    @test Float64(α_jit) == 1.0
+    @test Bool(ok_jit)
+end
+
+@testset "compiled line search after a non-finite first direction" begin
+    function after_nonfinite(u, du)
+        fu = cube(u, nothing)
+        cache = init(NonlinearProblem(cube, u), RobustNonMonotoneLineSearch(), fu, u)
+        solve!(cache, u, du .* NaN)
+        LineSearch.callback_into_cache!(cache, fu)
+        return solve!(cache, u, du).step_size
+    end
+    u = [3.0, -2.0]
+    du = -cube(u, nothing)
+    @test after_nonfinite(u, du) ≈ 0.1
+    @test Float64(@jit after_nonfinite(Reactant.to_rarray(u), Reactant.to_rarray(du))) ≈ 0.1
+end
+
 @testset "compiled line search with NaN trial merits" begin
     nan_residual(u, p) = ifelse.(u .< 0, NaN, u .^ 2 .- 1)
     u, du = [0.5, 0.2], [-10.0, 3.0]

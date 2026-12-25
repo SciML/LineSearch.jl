@@ -210,6 +210,25 @@ end
         reused && SciMLBase.reinit!(cache)
         @test solve!(cache, [1.0, 1.0], [0.0, 0.0]).retcode == ReturnCode.Success
     end
+
+    @testset "merit underflows away from a root, nsteps = $nsteps" for nsteps in (0, 1)
+        small(u, p) = 1.0f-24 .* (u .- p)
+        u, p = Float32[3, 2], 1.0f0
+        cache = init(NonlinearProblem(small, u, p), RobustNonMonotoneLineSearch(), small(u, p), u)
+        nsteps == 1 && LineSearch.callback_into_cache!(cache, small(u, p))
+        sol = solve!(cache, u, p .- u)
+        @test sol.step_size == 1
+        @test sol.retcode == ReturnCode.Success
+    end
+
+    @testset "non-finite first direction, then a recorded step" begin
+        u = [3.0, -2.0]
+        fu = cube(u, 2.0)
+        cache = init(NonlinearProblem(cube, u, 2.0), RobustNonMonotoneLineSearch(), fu, u)
+        @test solve!(cache, u, [NaN, 1.0]).retcode == ReturnCode.Failure
+        LineSearch.callback_into_cache!(cache, fu)
+        @test solve!(cache, u, -fu).step_size ≈ 0.1
+    end
 end
 
 @testset "Native Strong Wolfe edge cases" begin
