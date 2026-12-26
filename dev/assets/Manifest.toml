@@ -2,7 +2,7 @@
 
 julia_version = "1.13.5"
 manifest_format = "2.1"
-project_hash = "f6b622fa78eb0a2886ce18dee01e80b9f46168d9"
+project_hash = "ff45ef4ec0546416956a40d76f6e52f7cfb7f6e1"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -559,9 +559,9 @@ version = "1.18.2"
 
 [[deps.LineSearch]]
 deps = ["ADTypes", "CommonSolve", "ConcreteStructs", "FastClosures", "LinearAlgebra", "MaybeInplace", "PrecompileTools", "ReactantCore", "SciMLBase", "SciMLJacobianOperators", "StaticArraysCore"]
-path = "/home/runner/work/LineSearch.jl/LineSearch.jl"
+path = "/home/runner/_work/LineSearch.jl/LineSearch.jl"
 uuid = "87fe0de2-c867-4266-b59a-2f0a94fc965b"
-version = "0.1.24"
+version = "0.1.25"
 
     [deps.LineSearch.extensions]
     LineSearchLineSearchesExt = "LineSearches"
