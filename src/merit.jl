@@ -70,7 +70,8 @@ scalar problems.
 end
 
 """
-    init_merit(prob, fu_or_u, u; autodiff = nothing, stats = nothing)
+    init_merit(prob::AbstractNonlinearProblem, fu, u; autodiff = nothing, stats = nothing)
+    init_merit(prob::OptimizationProblem, u; stats = nothing)
 
 Build a [`MeritEvaluator`](@ref) for `prob`.
 
@@ -117,12 +118,6 @@ function init_merit(
         ObjectiveMerit(), value, prob.p, fg, u_cache, fu_cache, nothing, stats,
         nan, nan, nan, false
     )
-end
-
-# Symmetry with the nonlinear signature, where the second argument sizes the
-# residual cache; for an objective it carries no information.
-function init_merit(prob::OptimizationProblem, ::Any, u; kwargs...)
-    return init_merit(prob, u; kwargs...)
 end
 
 function objective_and_fused_gradient(f::SciMLBase.AbstractOptimizationFunction, p, u)
