@@ -1,5 +1,5 @@
 using Test, LineSearch, SciMLBase, ADTypes, Enzyme
-using DifferentiationInterface, ForwardDiff, Tracker, Zygote, ReverseDiff, FiniteDiff
+using DifferentiationInterface, ForwardDiff
 using SciMLJacobianOperators, LinearAlgebra, LineSearches
 
 @info "Running Enzyme tests with Julia $(VERSION)"
