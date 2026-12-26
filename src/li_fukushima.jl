@@ -128,14 +128,14 @@ function CommonSolve.solve!(cache::LiFukushimaLineSearchCache, u, du)
         cache.α, ReturnCode.Success
     )
 
-    λ₂, λ₁ = cache.λ₀, cache.λ₀
+    λ₂ = cache.λ₀
     fxλp_norm = ϕ(λ₂)
 
     if !isfinite(fxλp_norm) && cache.nan_maxiters !== nothing &&
             cache.nan_maxiters !== missing
         nan_converged = false
         for _ in 1:(cache.nan_maxiters)
-            λ₁, λ₂ = λ₂, cache.β * λ₂
+            λ₂ = cache.β * λ₂
             fxλp_norm = ϕ(λ₂)
             nan_converged = isfinite(fxλp_norm)
             nan_converged && break
@@ -147,7 +147,7 @@ function CommonSolve.solve!(cache::LiFukushimaLineSearchCache, u, du)
         fxλp_norm = ϕ(λ₂)
         converged = fxλp_norm ≤ (1 + cache.η) * fx_norm - cache.σ₁ * λ₂^2 * du_norm^2
         converged && return LineSearchSolution(λ₂, ReturnCode.Success)
-        λ₁, λ₂ = λ₂, cache.β * λ₂
+        λ₂ = cache.β * λ₂
     end
 
     return LineSearchSolution(cache.α, ReturnCode.Failure)
@@ -164,13 +164,13 @@ function CommonSolve.solve!(cache::StaticLiFukushimaLineSearchCache, u, du)
         return LineSearchSolution(T(true), ReturnCode.Success)
     end
 
-    λ₂, λ₁ = cache.λ₀, cache.λ₀
+    λ₂ = cache.λ₀
 
     for _ in 1:(cache.maxiters)
         fxλp_norm = norm(cache.f(u .+ λ₂ .* du, cache.p))
         converged = fxλp_norm ≤ (1 + cache.η) * fx_norm - cache.σ₁ * λ₂^2 * du_norm^2
         converged && return LineSearchSolution(λ₂, ReturnCode.Success)
-        λ₁, λ₂ = λ₂, cache.β * λ₂
+        λ₂ = cache.β * λ₂
     end
 
     return LineSearchSolution(T(true), ReturnCode.Failure)
